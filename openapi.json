@@ -1,0 +1,531 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "SalaSphere API",
+    "description": "API REST completa para o sistema de gerenciamento de espaços de coworking SalaSphere. Suporta autenticação de usuários, CRUD de salas, e gerenciamento de reservas com regras avançadas de negócio.",
+    "version": "2.0.0",
+    "contact": {
+      "name": "Equipe SalaSphere",
+      "email": "dev@salasphere.com"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:5000",
+      "description": "Servidor de Desenvolvimento Local"
+    }
+  ],
+  "tags": [
+    { "name": "Autenticação", "description": "Registro e login de usuários" },
+    { "name": "Usuários",     "description": "CRUD completo de usuários da plataforma" },
+    { "name": "Salas",        "description": "Gerenciamento de espaços de coworking" },
+    { "name": "Reservas",     "description": "Criação, edição e cancelamento de reservas" }
+  ],
+  "paths": {
+
+    "/usuarios/registrar": {
+      "post": {
+        "tags": ["Autenticação"],
+        "summary": "Cadastrar novo usuário",
+        "description": "Cria uma nova conta de usuário na plataforma. Retorna token de sessão.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UsuarioRegistro" },
+              "example": {
+                "nome": "João Silva",
+                "email": "joao@empresa.com",
+                "senha": "minhasenha123"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Usuário cadastrado com sucesso",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UsuarioComToken" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+
+    "/usuarios/login": {
+      "post": {
+        "tags": ["Autenticação"],
+        "summary": "Login de usuário",
+        "description": "Valida credenciais e retorna token de sessão com dados do usuário.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UsuarioLogin" },
+              "example": {
+                "email": "admin@salasphere.com",
+                "senha": "admin123"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Login realizado com sucesso",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UsuarioComToken" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+
+    "/usuarios": {
+      "get": {
+        "tags": ["Usuários"],
+        "summary": "Listar todos os usuários",
+        "description": "Retorna a lista de todos os usuários cadastrados na plataforma (apenas admin).",
+        "responses": {
+          "200": {
+            "description": "Lista de usuários",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/Usuario" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "/usuarios/{id}": {
+      "get": {
+        "tags": ["Usuários"],
+        "summary": "Detalhar usuário",
+        "parameters": [{ "$ref": "#/components/parameters/UserId" }],
+        "responses": {
+          "200": {
+            "description": "Dados do usuário",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Usuario" } } }
+          },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "patch": {
+        "tags": ["Usuários"],
+        "summary": "Atualizar dados do usuário",
+        "parameters": [{ "$ref": "#/components/parameters/UserId" }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UsuarioUpdate" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Usuário atualizado" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      },
+      "delete": {
+        "tags": ["Usuários"],
+        "summary": "Remover usuário",
+        "parameters": [{ "$ref": "#/components/parameters/UserId" }],
+        "responses": {
+          "200": { "description": "Usuário removido com sucesso" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+
+    "/salas": {
+      "get": {
+        "tags": ["Salas"],
+        "summary": "Listar todas as salas",
+        "description": "Retorna todos os espaços de coworking com suas reservas agregadas e preços snapshotizados.",
+        "responses": {
+          "200": {
+            "description": "Lista de salas com reservas",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/SalaComReservas" } }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["Salas"],
+        "summary": "Cadastrar nova sala",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SalaCreate" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Sala cadastrada com sucesso" },
+          "400": { "$ref": "#/components/responses/BadRequest" }
+        }
+      }
+    },
+
+    "/salas/{id}": {
+      "get": {
+        "tags": ["Salas"],
+        "summary": "Detalhar sala",
+        "description": "Retorna os detalhes completos de uma sala com todas as suas reservas.",
+        "parameters": [{ "$ref": "#/components/parameters/SalaId" }],
+        "responses": {
+          "200": {
+            "description": "Detalhes da sala com reservas",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SalaComReservas" } }
+            }
+          },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "patch": {
+        "tags": ["Salas"],
+        "summary": "Atualizar sala",
+        "description": "Atualiza campos da sala. Se capacidade for reduzida com reservas futuras, retorna campo 'warnings'.",
+        "parameters": [{ "$ref": "#/components/parameters/SalaId" }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SalaUpdate" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sala atualizada. Pode conter campo 'warnings' se houver alertas operacionais.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SalaComReservas" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "delete": {
+        "tags": ["Salas"],
+        "summary": "Remover sala",
+        "description": "Remove permanentemente uma sala e todas as suas reservas.",
+        "parameters": [{ "$ref": "#/components/parameters/SalaId" }],
+        "responses": {
+          "200": { "description": "Sala removida com sucesso" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+
+    "/salas/{id}/reservar": {
+      "post": {
+        "tags": ["Reservas"],
+        "summary": "Criar reserva para uma sala",
+        "description": "Cria uma nova reserva com verificação de conflito de horário e snapshotização automática do preço.",
+        "parameters": [{ "$ref": "#/components/parameters/SalaId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ReservaCreate" },
+              "example": {
+                "inicio": "2026-05-30 14:00",
+                "fim": "2026-05-30 16:00",
+                "usuario_id": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Reserva criada com sucesso" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+ 
+    "/salas/{id}/manutencoes": {
+      "post": {
+        "tags": ["Salas"],
+        "summary": "Agendar manutenção para uma sala",
+        "description": "Cria um período de manutenção para a sala, validando que não haja conflito com reservas ou outras manutenções.",
+        "parameters": [{ "$ref": "#/components/parameters/SalaId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ManutencaoCreate" },
+              "example": {
+                "inicio": "2026-05-30 14:00",
+                "fim": "2026-05-30 16:00"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Manutenção agendada com sucesso" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+
+    "/reservas/{id}": {
+      "patch": {
+        "tags": ["Reservas"],
+        "summary": "Editar reserva",
+        "description": "Edita horários da reserva. Reservas passadas são bloqueadas. Reservas em andamento só permitem alterar o horário de fim.",
+        "parameters": [{ "$ref": "#/components/parameters/ReservaId" }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ReservaUpdate" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Reserva atualizada com sucesso" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "delete": {
+        "tags": ["Reservas"],
+        "summary": "Cancelar reserva",
+        "description": "Cancela uma reserva futura. Reservas passadas ou em andamento não podem ser canceladas.",
+        "parameters": [{ "$ref": "#/components/parameters/ReservaId" }],
+        "responses": {
+          "200": { "description": "Reserva cancelada com sucesso" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+ 
+    "/manutencoes/{id}": {
+      "delete": {
+        "tags": ["Salas"],
+        "summary": "Remover agendamento de manutenção",
+        "description": "Exclui uma manutenção agendada, liberando a sala para novas reservas.",
+        "parameters": [{ "$ref": "#/components/parameters/ManutencaoId" }],
+        "responses": {
+          "200": { "description": "Manutenção removida com sucesso" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    }
+  },
+
+  "components": {
+    "parameters": {
+      "SalaId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer" },
+        "description": "ID da sala"
+      },
+      "ReservaId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer" },
+        "description": "ID da reserva"
+      },
+      "UserId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer" },
+        "description": "ID do usuário"
+      },
+      "ManutencaoId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer" },
+        "description": "ID da manutenção"
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Requisição inválida",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+        }
+      },
+      "Unauthorized": {
+        "description": "Credenciais inválidas",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+        }
+      },
+      "NotFound": {
+        "description": "Recurso não encontrado",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+        }
+      },
+      "Conflict": {
+        "description": "Conflito de dados (ex: e-mail duplicado)",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": { "type": "string" }
+        }
+      },
+      "UsuarioRegistro": {
+        "type": "object",
+        "required": ["nome", "email", "senha"],
+        "properties": {
+          "nome":  { "type": "string", "example": "Roberto Silva" },
+          "email": { "type": "string", "format": "email", "example": "roberto@empresa.com" },
+          "senha": { "type": "string", "minLength": 6, "example": "senha123" },
+          "role":  { "type": "string", "enum": ["user", "admin"], "default": "user" }
+        }
+      },
+      "UsuarioLogin": {
+        "type": "object",
+        "required": ["email", "senha"],
+        "properties": {
+          "email": { "type": "string", "format": "email" },
+          "senha": { "type": "string" }
+        }
+      },
+      "UsuarioComToken": {
+        "type": "object",
+        "properties": {
+          "id":      { "type": "integer" },
+          "nome":    { "type": "string" },
+          "email":   { "type": "string" },
+          "role":    { "type": "string" },
+          "token":   { "type": "string", "description": "Token de sessão (SHA-256)" },
+          "message": { "type": "string" }
+        }
+      },
+      "Usuario": {
+        "type": "object",
+        "properties": {
+          "id":         { "type": "integer" },
+          "nome":       { "type": "string" },
+          "email":      { "type": "string" },
+          "role":       { "type": "string", "enum": ["user", "admin"] },
+          "criado_em":  { "type": "string", "format": "date-time" }
+        }
+      },
+      "UsuarioUpdate": {
+        "type": "object",
+        "properties": {
+          "nome":  { "type": "string" },
+          "email": { "type": "string", "format": "email" },
+          "senha": { "type": "string", "minLength": 6 },
+          "role":  { "type": "string", "enum": ["user", "admin"] }
+        }
+      },
+      "SalaCreate": {
+        "type": "object",
+        "required": ["nome", "tipo", "capacidade", "preco_hora"],
+        "properties": {
+          "nome":       { "type": "string", "example": "Sala de Reunião Alpha" },
+          "tipo":       { "type": "string", "enum": ["reuniao", "privativa", "desk"] },
+          "capacidade": { "type": "integer", "minimum": 1 },
+          "preco_hora": { "type": "number", "minimum": 0 },
+          "status":     { "type": "string", "enum": ["disponivel"], "default": "disponivel", "description": "Apenas 'disponivel' é aceito. O status 'manutencao' é computado dinamicamente pela presença de registros na tabela manutencoes." }
+        }
+      },
+      "SalaUpdate": {
+        "type": "object",
+        "properties": {
+          "nome":       { "type": "string" },
+          "tipo":       { "type": "string", "enum": ["reuniao", "privativa", "desk"] },
+          "capacidade": { "type": "integer", "minimum": 1 },
+          "preco_hora": { "type": "number", "minimum": 0 },
+          "status":     { "type": "string", "enum": ["disponivel"], "description": "Apenas 'disponivel' é aceito no input. Mantenções são gerenciadas via POST /salas/{id}/manutencoes." }
+        }
+      },
+      "Reserva": {
+        "type": "object",
+        "properties": {
+          "id":                   { "type": "integer" },
+          "sala_id":              { "type": "integer" },
+          "usuario_id":           { "type": "integer", "nullable": true },
+          "inicio":               { "type": "string", "example": "2026-05-30 14:00" },
+          "fim":                  { "type": "string", "example": "2026-05-30 16:00" },
+          "preco_hora_reservado": { "type": "number" }
+        }
+      },
+      "SalaComReservas": {
+        "type": "object",
+        "properties": {
+          "id":         { "type": "integer" },
+          "nome":       { "type": "string" },
+          "tipo":       { "type": "string" },
+          "capacidade": { "type": "integer" },
+          "preco_hora": { "type": "number" },
+          "status":     { "type": "string" },
+          "reservas":   { "type": "array", "items": { "$ref": "#/components/schemas/Reserva" } },
+          "manutencoes": { "type": "array", "items": { "$ref": "#/components/schemas/Manutencao" } },
+          "warnings":   { "type": "array", "items": { "type": "string" }, "description": "Alertas operacionais opcionais" }
+        }
+      },
+      "Manutencao": {
+        "type": "object",
+        "properties": {
+          "id":      { "type": "integer" },
+          "sala_id": { "type": "integer" },
+          "inicio":  { "type": "string", "example": "2026-05-30 14:00" },
+          "fim":     { "type": "string", "example": "2026-05-30 16:00" }
+        }
+      },
+      "ManutencaoCreate": {
+        "type": "object",
+        "required": ["inicio", "fim"],
+        "properties": {
+          "inicio": { "type": "string", "example": "2026-05-30 14:00" },
+          "fim":    { "type": "string", "example": "2026-05-30 16:00" }
+        }
+      },
+      "ReservaCreate": {
+        "type": "object",
+        "required": ["inicio", "fim"],
+        "properties": {
+          "inicio":      { "type": "string", "example": "2026-05-30 14:00" },
+          "fim":         { "type": "string", "example": "2026-05-30 16:00" },
+          "usuario_id":  { "type": "integer", "nullable": true }
+        }
+      },
+      "ReservaUpdate": {
+        "type": "object",
+        "properties": {
+          "inicio": { "type": "string", "example": "2026-05-30 14:00" },
+          "fim":    { "type": "string", "example": "2026-05-30 17:00" }
+        }
+      }
+    }
+  }
+}

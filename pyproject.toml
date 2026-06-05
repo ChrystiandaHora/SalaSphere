@@ -1,0 +1,15 @@
+[tool.ruff]
+# Define o comprimento máximo da linha para 120 caracteres
+line-length = 120
+
+[tool.ruff.lint]
+# Seleciona regras do Pyflakes (F), pycodestyle (E, W) e pydocstyle (D) para validação de docstrings
+select = ["F", "E", "W", "D"]
+
+# Ignora alguns avisos de docstrings muito estritos se necessário
+ignore = []
+
+[tool.ruff.lint.pydocstyle]
+# Define a convenção de docstring como Google Style
+convention = "google"
+

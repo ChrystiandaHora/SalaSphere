@@ -1,0 +1,27 @@
+# Ignorar arquivos de ambiente (MUITO IMPORTANTE para segurança)
+.env
+.env.local
+.env.*
+
+# Ignorar por extensão (ex: todos os arquivos de log ou temporários)
+*.log
+*.tmp
+*.bak
+
+# Ignorar pastas de dependências (nunca suba isso para o GitHub!)
+node_modules/
+__pycache__/
+venv/
+
+# Ignorar arquivos gerados pelo sistema operacional
+.DS_Store
+Thumbs.db
+
+# Ignorar pastas de build/compilação do frontend
+dist/
+build/
+.next/
+
+# Banco de dados local (SQLite)
+*.db
+*.sqlite3

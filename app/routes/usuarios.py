@@ -2,7 +2,7 @@
 
 from flask import request, jsonify
 from app.database import get_db_connection
-from app.utils.helpers import hash_senha, gerar_token, get_now
+from app.utils.helpers import hash_senha, gerar_token, get_now, get_user_by_token
 
 
 def register_usuarios_routes(app):
@@ -44,6 +44,15 @@ def register_usuarios_routes(app):
 
         if role not in ["user", "admin"]:
             role = "user"
+
+        if role == "admin":
+            bearer = request.headers.get("Authorization", "")
+            token = bearer.replace("Bearer ", "").strip()
+            conn_check = get_db_connection()
+            requester = get_user_by_token(token, conn_check)
+            conn_check.close()
+            if not requester or requester["role"] != "admin":
+                role = "user"
 
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -191,7 +200,7 @@ def register_usuarios_routes(app):
 
         if "email" in data:
             email_novo = data["email"].strip().lower()
-            if "@" not in email_novo:
+            if "@" not in email_novo or "." not in email_novo:
                 conn.close()
                 return jsonify({"error": "Formato de e-mail inválido."}), 400
             cursor.execute("SELECT id FROM usuarios WHERE email = ? AND id != ?", (email_novo, usuario_id))
@@ -249,3 +258,37 @@ def register_usuarios_routes(app):
         conn.commit()
         conn.close()
         return jsonify({"message": "Usuário removido com sucesso!"}), 200
+
+    @app.route("/usuarios/<int:usuario_id>/token", methods=["GET"])
+    def visualizar_token(usuario_id):
+        """Retorna o bearer token de autenticação de um usuário pelo seu ID.
+
+        Útil para obter o token de um administrador e utilizá-lo no header
+        Authorization ao criar outro usuário admin.
+
+        Args:
+            usuario_id: O ID único do usuário.
+
+        Returns:
+            tuple: Uma resposta JSON do Flask contendo o token e o valor
+                formatado do header Authorization, com código HTTP (200 ou 404).
+        """
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, nome, email, role FROM usuarios WHERE id = ?", (usuario_id,))
+        usuario = cursor.fetchone()
+        conn.close()
+
+        if not usuario:
+            return jsonify({"error": "Usuário não encontrado."}), 404
+
+        token = gerar_token(usuario["email"], usuario["id"])
+        return jsonify(
+            {
+                "usuario_id": usuario["id"],
+                "nome": usuario["nome"],
+                "role": usuario["role"],
+                "token": token,
+                "authorization_header": f"Bearer {token}",
+            }
+        ), 200

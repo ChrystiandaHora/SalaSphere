@@ -90,6 +90,26 @@ def manutencao_to_dict(m):
     return {"id": m["id"], "sala_id": m["sala_id"], "inicio": m["inicio"], "fim": m["fim"]}
 
 
+def get_user_by_token(token, conn):
+    """Busca um usuário pelo token de autenticação.
+
+    Args:
+        token: O token de autenticação SHA-256.
+        conn: Conexão ativa com o banco de dados.
+
+    Returns:
+        sqlite3.Row: O usuário encontrado, ou None se o token for inválido.
+    """
+    if not token:
+        return None
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM usuarios")
+    for u in cursor.fetchall():
+        if gerar_token(u["email"], u["id"]) == token:
+            return u
+    return None
+
+
 def sala_to_dict(s, reservas=None, manutencoes=None):
     """Serializa os dados de uma sala junto com suas reservas e manutenções associadas.
 

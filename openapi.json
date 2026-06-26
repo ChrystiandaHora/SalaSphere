@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "SalaSphere API",
-    "description": "API REST completa para o sistema de gerenciamento de espaços de coworking SalaSphere. Suporta autenticação de usuários, CRUD de salas, e gerenciamento de reservas com regras avançadas de negócio.",
+    "description": "API REST completa para o sistema de gerenciamento de espaços de coworking SalaSphere.\n\nPermite cadastrar e gerenciar salas, criar e cancelar reservas, agendar manutenções e administrar usuários.\n\n**Status de salas:** o campo `status` é calculado dinamicamente — se houver uma manutenção ativa para o horário atual, a sala aparece como `manutencao`, independentemente do valor salvo no banco.\n\n**Fuso horário:** envie o header `X-Timezone` (ex: `America/Sao_Paulo`) nas rotas de reservas e salas para que as comparações de data/hora usem o fuso correto do cliente. Se omitido, o padrão é `America/Sao_Paulo`.\n\n**Autenticação:** o token retornado no login é um hash SHA-256 estático. Para criar um usuário admin, envie-o no header `Authorization: Bearer <token>`.",
     "version": "2.0.0",
     "contact": {
       "name": "Equipe SalaSphere",
@@ -16,10 +16,10 @@
     }
   ],
   "tags": [
-    { "name": "Autenticação", "description": "Registro e login de usuários" },
-    { "name": "Usuários",     "description": "CRUD completo de usuários da plataforma" },
-    { "name": "Salas",        "description": "Gerenciamento de espaços de coworking" },
-    { "name": "Reservas",     "description": "Criação, edição e cancelamento de reservas" }
+    { "name": "Autenticação", "description": "Registro, login e recuperação de token de usuários" },
+    { "name": "Usuários",     "description": "CRUD completo de perfis de usuário da plataforma" },
+    { "name": "Salas",        "description": "Gerenciamento de espaços de coworking e agendamento de manutenções" },
+    { "name": "Reservas",     "description": "Criação, listagem, edição e cancelamento de reservas de salas" }
   ],
   "paths": {
 
@@ -27,31 +27,80 @@
       "post": {
         "tags": ["Autenticação"],
         "summary": "Cadastrar novo usuário",
-        "description": "Cria uma nova conta de usuário na plataforma. Retorna token de sessão.",
+        "description": "Cria uma nova conta na plataforma e retorna o token de autenticação.\n\n**Validações:**\n- `nome`, `email` e `senha` são obrigatórios\n- O e-mail deve conter `@` e `.` e não pode já estar cadastrado\n- A senha deve ter pelo menos 6 caracteres\n- O campo `role` aceita `user` ou `admin`. Para criar um `admin`, o header `Authorization: Bearer <token>` de um administrador existente é obrigatório — caso contrário, o `role` é forçado para `user` sem erro.",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string" },
+            "description": "Token de um usuário admin no formato `Bearer <token>`. Necessário apenas quando `role: admin` é enviado no body. Obtenha o token via `GET /usuarios/{id}/token`.",
+            "example": "Bearer 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b3fae8abed4e4f8e4a1f1c7d2"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/UsuarioRegistro" },
-              "example": {
-                "nome": "João Silva",
-                "email": "joao@empresa.com",
-                "senha": "minhasenha123"
+              "examples": {
+                "usuario_comum": {
+                  "summary": "Cadastro de usuário comum",
+                  "value": {
+                    "nome": "João Silva",
+                    "email": "joao@empresa.com",
+                    "senha": "minhasenha123",
+                    "role": "user"
+                  }
+                },
+                "usuario_admin": {
+                  "summary": "Cadastro de administrador (requer Authorization header)",
+                  "value": {
+                    "nome": "Maria Admin",
+                    "email": "maria@salasphere.com",
+                    "senha": "senhaSegura456",
+                    "role": "admin"
+                  }
+                }
               }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "Usuário cadastrado com sucesso",
+            "description": "Usuário cadastrado com sucesso. Retorna os dados do perfil e o token de autenticação.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/UsuarioComToken" }
+                "schema": { "$ref": "#/components/schemas/UsuarioComToken" },
+                "example": {
+                  "id": 3,
+                  "nome": "João Silva",
+                  "email": "joao@empresa.com",
+                  "role": "user",
+                  "token": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b3fae8abed4e4f8e4a1f1c7d2",
+                  "message": "Usuário cadastrado com sucesso!"
+                }
               }
             }
           },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "409": { "$ref": "#/components/responses/Conflict" }
+          "400": {
+            "description": "Dados inválidos — campo obrigatório ausente, e-mail com formato incorreto ou senha com menos de 6 caracteres.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "A senha deve ter pelo menos 6 caracteres." }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito — o e-mail informado já está cadastrado na plataforma.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Este e-mail já está cadastrado." }
+              }
+            }
+          }
         }
       }
     },
@@ -60,30 +109,66 @@
       "post": {
         "tags": ["Autenticação"],
         "summary": "Login de usuário",
-        "description": "Valida credenciais e retorna token de sessão com dados do usuário.",
+        "description": "Autentica o usuário com e-mail e senha. Retorna os dados do perfil e o token de autenticação que deve ser usado no header `Authorization` de rotas protegidas.\n\n**Credenciais padrão do seed:**\n- Admin: `admin@salasphere.com` / `admin123`\n- Usuário: `roberto@spacecorporate.com` / `senha123`",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/UsuarioLogin" },
-              "example": {
-                "email": "admin@salasphere.com",
-                "senha": "admin123"
+              "examples": {
+                "login_admin": {
+                  "summary": "Login como administrador",
+                  "value": {
+                    "email": "admin@salasphere.com",
+                    "senha": "admin123"
+                  }
+                },
+                "login_usuario": {
+                  "summary": "Login como usuário comum",
+                  "value": {
+                    "email": "roberto@spacecorporate.com",
+                    "senha": "senha123"
+                  }
+                }
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Login realizado com sucesso",
+            "description": "Login realizado com sucesso. Retorna os dados do perfil e o token de sessão.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/UsuarioComToken" }
+                "schema": { "$ref": "#/components/schemas/UsuarioComToken" },
+                "example": {
+                  "id": 1,
+                  "nome": "Administrador",
+                  "email": "admin@salasphere.com",
+                  "role": "admin",
+                  "token": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b3fae8abed4e4f8e4a1f1c7d2",
+                  "message": "Login realizado com sucesso!"
+                }
               }
             }
           },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "400": {
+            "description": "Requisição inválida — e-mail ou senha não foram informados.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "E-mail e senha são obrigatórios." }
+              }
+            }
+          },
+          "401": {
+            "description": "Credenciais incorretas — e-mail não encontrado ou senha não corresponde.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "E-mail ou senha incorretos." }
+              }
+            }
+          }
         }
       }
     },
@@ -92,16 +177,17 @@
       "get": {
         "tags": ["Usuários"],
         "summary": "Listar todos os usuários",
-        "description": "Retorna a lista de todos os usuários cadastrados na plataforma (apenas admin).",
+        "description": "Retorna a lista completa de todos os usuários cadastrados na plataforma, ordenados cronologicamente pela data de criação. Não retorna o campo `senha_hash`.",
         "responses": {
           "200": {
-            "description": "Lista de usuários",
+            "description": "Lista de usuários retornada com sucesso.",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": { "$ref": "#/components/schemas/Usuario" }
-                }
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Usuario" } },
+                "example": [
+                  { "id": 1, "nome": "Administrador", "email": "admin@salasphere.com", "role": "admin", "criado_em": "2026-06-01 09:00" },
+                  { "id": 2, "nome": "Roberto Silva", "email": "roberto@spacecorporate.com", "role": "user", "criado_em": "2026-06-01 09:00" }
+                ]
               }
             }
           }
@@ -113,39 +199,162 @@
       "get": {
         "tags": ["Usuários"],
         "summary": "Detalhar usuário",
+        "description": "Retorna os dados completos de um usuário específico pelo seu ID. Não retorna o campo `senha_hash`.",
         "parameters": [{ "$ref": "#/components/parameters/UserId" }],
         "responses": {
           "200": {
-            "description": "Dados do usuário",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Usuario" } } }
+            "description": "Dados do usuário retornados com sucesso.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Usuario" },
+                "example": { "id": 1, "nome": "Administrador", "email": "admin@salasphere.com", "role": "admin", "criado_em": "2026-06-01 09:00" }
+              }
+            }
           },
-          "404": { "$ref": "#/components/responses/NotFound" }
+          "404": {
+            "description": "Nenhum usuário encontrado com o ID informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Usuário não encontrado." }
+              }
+            }
+          }
         }
       },
       "patch": {
         "tags": ["Usuários"],
         "summary": "Atualizar dados do usuário",
+        "description": "Atualiza parcialmente o perfil de um usuário. Envie apenas os campos que deseja alterar — todos são opcionais.\n\n**Validações:**\n- `email` deve conter `@` e `.` e não pode estar em uso por outro usuário\n- `senha` deve ter pelo menos 6 caracteres\n- `role` aceita apenas `user` ou `admin` (sem verificação de permissão neste endpoint)\n- Ao menos um campo válido deve ser enviado",
         "parameters": [{ "$ref": "#/components/parameters/UserId" }],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/UsuarioUpdate" }
+              "schema": { "$ref": "#/components/schemas/UsuarioUpdate" },
+              "examples": {
+                "atualizar_nome": {
+                  "summary": "Atualizar apenas o nome",
+                  "value": { "nome": "João da Silva Santos" }
+                },
+                "atualizar_email_senha": {
+                  "summary": "Atualizar e-mail e senha",
+                  "value": {
+                    "email": "joao.novo@empresa.com",
+                    "senha": "novaSenha789"
+                  }
+                },
+                "atualizar_tudo": {
+                  "summary": "Atualizar todos os campos",
+                  "value": {
+                    "nome": "João da Silva Santos",
+                    "email": "joao.novo@empresa.com",
+                    "senha": "novaSenha789",
+                    "role": "admin"
+                  }
+                }
+              }
             }
           }
         },
         "responses": {
-          "200": { "description": "Usuário atualizado" },
-          "404": { "$ref": "#/components/responses/NotFound" },
-          "409": { "$ref": "#/components/responses/Conflict" }
+          "200": {
+            "description": "Dados atualizados com sucesso. Retorna o perfil completo atualizado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UsuarioComMensagem" },
+                "example": { "id": 2, "nome": "João da Silva Santos", "email": "joao.novo@empresa.com", "role": "user", "criado_em": "2026-06-01 09:00", "message": "Usuário atualizado com sucesso!" }
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos — nenhum campo enviado, e-mail com formato incorreto ou senha curta demais.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Formato de e-mail inválido." }
+              }
+            }
+          },
+          "404": {
+            "description": "Usuário não encontrado com o ID informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Usuário não encontrado." }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito — o novo e-mail já está em uso por outro usuário.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Este e-mail já está em uso." }
+              }
+            }
+          }
         }
       },
       "delete": {
         "tags": ["Usuários"],
         "summary": "Remover usuário",
+        "description": "Remove permanentemente um usuário da plataforma pelo ID. As reservas associadas a ele terão o campo `usuario_id` definido como `null` (comportamento ON DELETE SET NULL do banco).",
         "parameters": [{ "$ref": "#/components/parameters/UserId" }],
         "responses": {
-          "200": { "description": "Usuário removido com sucesso" },
-          "404": { "$ref": "#/components/responses/NotFound" }
+          "200": {
+            "description": "Usuário removido com sucesso.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Mensagem" },
+                "example": { "message": "Usuário removido com sucesso!" }
+              }
+            }
+          },
+          "404": {
+            "description": "Nenhum usuário encontrado com o ID informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Usuário não encontrado." }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "/usuarios/{id}/token": {
+      "get": {
+        "tags": ["Autenticação"],
+        "summary": "Visualizar bearer token do usuário",
+        "description": "Retorna o token de autenticação de um usuário pelo ID, junto com o valor pronto para usar no header `Authorization`.\n\n**Fluxo para criar um usuário admin:**\n1. `GET /usuarios` — descubra o ID de um admin existente\n2. `GET /usuarios/{id}/token` — copie o campo `authorization_header`\n3. `POST /usuarios/registrar` — envie `role: admin` no body e cole o valor copiado no header `Authorization`",
+        "parameters": [{ "$ref": "#/components/parameters/UserId" }],
+        "responses": {
+          "200": {
+            "description": "Token retornado com sucesso.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TokenResponse" },
+                "example": {
+                  "usuario_id": 1,
+                  "nome": "Administrador",
+                  "role": "admin",
+                  "token": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b3fae8abed4e4f8e4a1f1c7d2",
+                  "authorization_header": "Bearer 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b3fae8abed4e4f8e4a1f1c7d2"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nenhum usuário encontrado com o ID informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Usuário não encontrado." }
+              }
+            }
+          }
         }
       }
     },
@@ -154,10 +363,11 @@
       "get": {
         "tags": ["Salas"],
         "summary": "Listar todas as salas",
-        "description": "Retorna todos os espaços de coworking com suas reservas agregadas e preços snapshotizados.",
+        "description": "Retorna todos os espaços de coworking cadastrados. Cada sala inclui suas reservas e manutenções associadas.\n\nO campo `status` é calculado dinamicamente: se houver uma manutenção cujo período abranja o horário atual (conforme o fuso informado), o status retornado é `manutencao`.",
+        "parameters": [{ "$ref": "#/components/parameters/XTimezone" }],
         "responses": {
           "200": {
-            "description": "Lista de salas com reservas",
+            "description": "Lista de salas retornada com sucesso.",
             "content": {
               "application/json": {
                 "schema": { "type": "array", "items": { "$ref": "#/components/schemas/SalaComReservas" } }
@@ -169,17 +379,70 @@
       "post": {
         "tags": ["Salas"],
         "summary": "Cadastrar nova sala",
+        "description": "Cria um novo espaço de coworking no sistema. O status inicial é sempre `disponivel` — manutenções são gerenciadas separadamente via `POST /salas/{id}/manutencoes`.\n\n**Validações:**\n- `nome`, `tipo`, `capacidade` e `preco_hora` são obrigatórios\n- `tipo` aceita apenas: `reuniao`, `privativa` ou `desk`\n- `capacidade` e `preco_hora` devem ser valores numéricos positivos\n- `status` aceita apenas `disponivel` na criação",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/SalaCreate" }
+              "schema": { "$ref": "#/components/schemas/SalaCreate" },
+              "examples": {
+                "sala_reuniao": {
+                  "summary": "Sala de reunião",
+                  "value": {
+                    "nome": "Sala de Reunião Omega",
+                    "tipo": "reuniao",
+                    "capacidade": 12,
+                    "preco_hora": 80.0,
+                    "status": "disponivel"
+                  }
+                },
+                "desk": {
+                  "summary": "Hot desk individual",
+                  "value": {
+                    "nome": "Hot Desk Estação 05",
+                    "tipo": "desk",
+                    "capacidade": 1,
+                    "preco_hora": 20.0,
+                    "status": "disponivel"
+                  }
+                },
+                "sala_privativa": {
+                  "summary": "Sala privativa",
+                  "value": {
+                    "nome": "Escritório Privado VIP",
+                    "tipo": "privativa",
+                    "capacidade": 6,
+                    "preco_hora": 120.0,
+                    "status": "disponivel"
+                  }
+                }
+              }
             }
           }
         },
         "responses": {
-          "201": { "description": "Sala cadastrada com sucesso" },
-          "400": { "$ref": "#/components/responses/BadRequest" }
+          "201": {
+            "description": "Sala cadastrada com sucesso. Retorna os dados da sala criada.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SalaComReservas" },
+                "example": {
+                  "id": 6, "nome": "Sala de Reunião Omega", "tipo": "reuniao",
+                  "capacidade": 12, "preco_hora": 80.0, "status": "disponivel",
+                  "reservas": [], "manutencoes": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos — campo obrigatório ausente, tipo incorreto, capacidade/preço não numéricos ou status inválido.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Tipo inválido. Deve ser 'reuniao', 'privativa' ou 'desk'." }
+              }
+            }
+          }
         }
       }
     },
@@ -188,103 +451,333 @@
       "get": {
         "tags": ["Salas"],
         "summary": "Detalhar sala",
-        "description": "Retorna os detalhes completos de uma sala com todas as suas reservas.",
-        "parameters": [{ "$ref": "#/components/parameters/SalaId" }],
+        "description": "Retorna os dados completos de uma sala específica com todas as suas reservas e manutenções associadas, e o status calculado dinamicamente para o horário atual.",
+        "parameters": [
+          { "$ref": "#/components/parameters/SalaId" },
+          { "$ref": "#/components/parameters/XTimezone" }
+        ],
         "responses": {
           "200": {
-            "description": "Detalhes da sala com reservas",
+            "description": "Detalhes da sala retornados com sucesso.",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/SalaComReservas" } }
             }
           },
-          "404": { "$ref": "#/components/responses/NotFound" }
+          "404": {
+            "description": "Nenhuma sala encontrada com o ID informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Sala não encontrada." }
+              }
+            }
+          }
         }
       },
       "patch": {
         "tags": ["Salas"],
         "summary": "Atualizar sala",
-        "description": "Atualiza campos da sala. Se capacidade for reduzida com reservas futuras, retorna campo 'warnings'.",
-        "parameters": [{ "$ref": "#/components/parameters/SalaId" }],
+        "description": "Atualiza parcialmente os dados cadastrais de uma sala. Envie apenas os campos que deseja modificar.\n\n**Validações:**\n- `tipo` aceita apenas `reuniao`, `privativa` ou `desk`\n- `capacidade` deve ser um inteiro positivo\n- `preco_hora` deve ser um número positivo ou zero\n- `status` aceita apenas `disponivel` (manutenções são gerenciadas pela agenda)\n- Se a capacidade for reduzida e houver reservas futuras ativas, a operação é executada mas o campo `warnings` é incluído na resposta",
+        "parameters": [
+          { "$ref": "#/components/parameters/SalaId" },
+          { "$ref": "#/components/parameters/XTimezone" }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/SalaUpdate" }
+              "schema": { "$ref": "#/components/schemas/SalaUpdate" },
+              "examples": {
+                "atualizar_preco": {
+                  "summary": "Atualizar apenas o preço por hora",
+                  "value": { "preco_hora": 95.0 }
+                },
+                "atualizar_nome_capacidade": {
+                  "summary": "Atualizar nome e capacidade",
+                  "value": { "nome": "Sala de Reunião Alpha Plus", "capacidade": 15 }
+                },
+                "atualizar_tudo": {
+                  "summary": "Atualizar todos os campos",
+                  "value": {
+                    "nome": "Sala de Reunião Alpha Plus",
+                    "tipo": "reuniao",
+                    "capacidade": 15,
+                    "preco_hora": 95.0,
+                    "status": "disponivel"
+                  }
+                }
+              }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Sala atualizada. Pode conter campo 'warnings' se houver alertas operacionais.",
+            "description": "Sala atualizada com sucesso. Se `warnings` estiver presente, a capacidade foi reduzida mas existem reservas futuras ativas.",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/SalaComReservas" } }
             }
           },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/NotFound" }
+          "400": {
+            "description": "Dados inválidos — nenhum campo enviado, tipo inválido, capacidade ou preço não numéricos, ou status inválido.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Capacidade deve ser um inteiro positivo." }
+              }
+            }
+          },
+          "404": {
+            "description": "Nenhuma sala encontrada com o ID informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Sala não encontrada." }
+              }
+            }
+          }
         }
       },
       "delete": {
         "tags": ["Salas"],
         "summary": "Remover sala",
-        "description": "Remove permanentemente uma sala e todas as suas reservas.",
-        "parameters": [{ "$ref": "#/components/parameters/SalaId" }],
+        "description": "Remove permanentemente uma sala do sistema. A exclusão é bloqueada se a sala possuir reservas ou manutenções ativas ou futuras (com `fim` posterior ao horário atual).",
+        "parameters": [
+          { "$ref": "#/components/parameters/SalaId" },
+          { "$ref": "#/components/parameters/XTimezone" }
+        ],
         "responses": {
-          "200": { "description": "Sala removida com sucesso" },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/NotFound" }
+          "200": {
+            "description": "Sala removida com sucesso.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Mensagem" },
+                "example": { "message": "Sala removida com sucesso!" }
+              }
+            }
+          },
+          "400": {
+            "description": "Exclusão bloqueada — a sala possui reservas ou manutenções ativas ou futuras.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Não é possível excluir a sala pois existem reservas futuras ou em andamento associadas a ela." }
+              }
+            }
+          },
+          "404": {
+            "description": "Nenhuma sala encontrada com o ID informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Sala não encontrada." }
+              }
+            }
+          }
         }
       }
     },
 
-    "/salas/{id}/reservar": {
-      "post": {
-        "tags": ["Reservas"],
-        "summary": "Criar reserva para uma sala",
-        "description": "Cria uma nova reserva com verificação de conflito de horário e snapshotização automática do preço.",
-        "parameters": [{ "$ref": "#/components/parameters/SalaId" }],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": { "$ref": "#/components/schemas/ReservaCreate" },
-              "example": {
-                "inicio": "2026-05-30 14:00",
-                "fim": "2026-05-30 16:00",
-                "usuario_id": 1
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": { "description": "Reserva criada com sucesso" },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/NotFound" }
-        }
-      }
-    },
- 
     "/salas/{id}/manutencoes": {
       "post": {
         "tags": ["Salas"],
         "summary": "Agendar manutenção para uma sala",
-        "description": "Cria um período de manutenção para a sala, validando que não haja conflito com reservas ou outras manutenções.",
-        "parameters": [{ "$ref": "#/components/parameters/SalaId" }],
+        "description": "Cria um período de manutenção para a sala. Durante esse período, a sala terá o status `manutencao` e não aceitará novas reservas.\n\n**Validações:**\n- `inicio` e `fim` são obrigatórios\n- `inicio` deve ser anterior a `fim`\n- `inicio` não pode ser no passado\n- O período não pode sobrepor reservas existentes\n- O período não pode sobrepor outras manutenções já agendadas\n\n**Formato de data:** `YYYY-MM-DD HH:MM` ou ISO 8601 (`YYYY-MM-DDTHH:MM`)",
+        "parameters": [
+          { "$ref": "#/components/parameters/SalaId" },
+          { "$ref": "#/components/parameters/XTimezone" }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/ManutencaoCreate" },
-              "example": {
-                "inicio": "2026-05-30 14:00",
-                "fim": "2026-05-30 16:00"
+              "examples": {
+                "manutencao_dia_todo": {
+                  "summary": "Manutenção de dia inteiro",
+                  "value": {
+                    "inicio": "2026-07-10 08:00",
+                    "fim": "2026-07-10 20:00"
+                  }
+                },
+                "manutencao_periodo": {
+                  "summary": "Manutenção de período específico",
+                  "value": {
+                    "inicio": "2026-07-15 14:00",
+                    "fim": "2026-07-15 16:00"
+                  }
+                }
               }
             }
           }
         },
         "responses": {
-          "201": { "description": "Manutenção agendada com sucesso" },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/NotFound" }
+          "201": {
+            "description": "Manutenção agendada com sucesso.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Manutencao" },
+                "example": {
+                  "id": 3, "sala_id": 1,
+                  "inicio": "2026-07-10 08:00",
+                  "fim": "2026-07-10 20:00",
+                  "message": "Manutenção agendada com sucesso!"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos — campos ausentes, datas inconsistentes, início no passado, ou conflito com reserva ou manutenção existente.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Conflito! Já existe uma reserva ativa de 2026-07-10 14:00 a 2026-07-10 16:00." }
+              }
+            }
+          },
+          "404": {
+            "description": "Nenhuma sala encontrada com o ID informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Sala não encontrada." }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "/manutencoes/{id}": {
+      "delete": {
+        "tags": ["Salas"],
+        "summary": "Remover agendamento de manutenção",
+        "description": "Exclui um registro de manutenção pelo ID, liberando o período da sala para novas reservas. Não há restrição sobre remover manutenções passadas ou em andamento.",
+        "parameters": [{ "$ref": "#/components/parameters/ManutencaoId" }],
+        "responses": {
+          "200": {
+            "description": "Manutenção removida com sucesso.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Mensagem" },
+                "example": { "message": "Manutenção removida com sucesso!" }
+              }
+            }
+          },
+          "404": {
+            "description": "Nenhuma manutenção encontrada com o ID informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Manutenção não encontrada." }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "/reservas": {
+      "get": {
+        "tags": ["Reservas"],
+        "summary": "Listar todas as reservas",
+        "description": "Retorna todas as reservas do sistema em ordem cronológica crescente de `inicio`. Suporta filtros combinados opcionais por sala e/ou usuário via query string.\n\n**Exemplos de uso:**\n- Todas as reservas: `GET /reservas`\n- Reservas de uma sala: `GET /reservas?sala_id=1`\n- Reservas de um usuário: `GET /reservas?usuario_id=2`\n- Reservas de um usuário em uma sala: `GET /reservas?sala_id=1&usuario_id=2`",
+        "parameters": [
+          {
+            "name": "sala_id",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "example": 1 },
+            "description": "Filtra as reservas pelo ID da sala."
+          },
+          {
+            "name": "usuario_id",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "example": 2 },
+            "description": "Filtra as reservas pelo ID do usuário que fez a reserva."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista de reservas retornada com sucesso. Retorna lista vazia se nenhuma reserva corresponder aos filtros.",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Reserva" } },
+                "example": [
+                  { "id": 1, "sala_id": 1, "usuario_id": 2, "inicio": "2026-06-25 14:00", "fim": "2026-06-25 16:00", "preco_hora_reservado": 50.0 },
+                  { "id": 2, "sala_id": 4, "usuario_id": null, "inicio": "2026-06-25 15:30", "fim": "2026-06-25 18:00", "preco_hora_reservado": 45.0 }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["Reservas"],
+        "summary": "Criar reserva",
+        "description": "Cria uma nova reserva para uma sala. O `sala_id` identifica a sala desejada e deve ser informado no corpo da requisição.\n\nO preço da hora (`preco_hora_reservado`) é snapshotizado automaticamente no momento da criação — alterações futuras no preço da sala não afetam reservas já criadas.\n\n**Validações:**\n- `sala_id`, `inicio` e `fim` são obrigatórios\n- `inicio` deve ser anterior a `fim`\n- `inicio` não pode ser no passado\n- O período não pode sobrepor nenhuma reserva existente da mesma sala\n- O período não pode sobrepor nenhuma manutenção agendada da mesma sala\n\n**Formato de data:** `YYYY-MM-DD HH:MM` ou ISO 8601 (`YYYY-MM-DDTHH:MM`)",
+        "parameters": [{ "$ref": "#/components/parameters/XTimezone" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ReservaCreate" },
+              "examples": {
+                "reserva_com_usuario": {
+                  "summary": "Reserva vinculada a um usuário",
+                  "value": {
+                    "sala_id": 1,
+                    "inicio": "2026-07-10 09:00",
+                    "fim": "2026-07-10 11:00",
+                    "usuario_id": 2
+                  }
+                },
+                "reserva_sem_usuario": {
+                  "summary": "Reserva anônima (sem usuário vinculado)",
+                  "value": {
+                    "sala_id": 3,
+                    "inicio": "2026-07-12 14:00",
+                    "fim": "2026-07-12 17:00",
+                    "usuario_id": null
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Reserva criada com sucesso. O campo `preco_hora_reservado` reflete o preço da sala no momento da criação.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Reserva" },
+                "example": {
+                  "id": 5, "sala_id": 1, "usuario_id": 2,
+                  "inicio": "2026-07-10 09:00", "fim": "2026-07-10 11:00",
+                  "preco_hora_reservado": 50.0,
+                  "message": "Reserva criada com sucesso!"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Dados inválidos — campos ausentes, datas inconsistentes, início no passado, ou conflito de horário com reserva ou manutenção existente.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Conflito de horário! Já existe uma reserva de 2026-07-10 08:00 a 2026-07-10 10:00." }
+              }
+            }
+          },
+          "404": {
+            "description": "Nenhuma sala encontrada com o `sala_id` informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Sala não encontrada." }
+              }
+            }
+          }
         }
       }
     },
@@ -293,43 +786,103 @@
       "patch": {
         "tags": ["Reservas"],
         "summary": "Editar reserva",
-        "description": "Edita horários da reserva. Reservas passadas são bloqueadas. Reservas em andamento só permitem alterar o horário de fim.",
-        "parameters": [{ "$ref": "#/components/parameters/ReservaId" }],
+        "description": "Atualiza o horário de início e/ou fim de uma reserva existente. Pelo menos um dos campos deve ser informado.\n\n**Regras de negócio:**\n- Reservas já finalizadas (`fim` no passado) não podem ser alteradas\n- O novo `inicio` não pode ser movido para o passado\n- Se a reserva estiver **em andamento**, o campo `inicio` não pode ser alterado — apenas o `fim` pode ser estendido\n- O novo período não pode conflitar com outras reservas da mesma sala\n- O novo período não pode conflitar com manutenções agendadas da mesma sala\n\n**Formato de data:** `YYYY-MM-DD HH:MM` ou ISO 8601 (`YYYY-MM-DDTHH:MM`)",
+        "parameters": [
+          { "$ref": "#/components/parameters/ReservaId" },
+          { "$ref": "#/components/parameters/XTimezone" }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/ReservaUpdate" }
+              "schema": { "$ref": "#/components/schemas/ReservaUpdate" },
+              "examples": {
+                "alterar_fim": {
+                  "summary": "Apenas estender o fim (útil para reserva em andamento)",
+                  "value": { "fim": "2026-07-10 13:00" }
+                },
+                "alterar_inicio_fim": {
+                  "summary": "Alterar início e fim de reserva futura",
+                  "value": {
+                    "inicio": "2026-07-10 10:00",
+                    "fim": "2026-07-10 12:00"
+                  }
+                }
+              }
             }
           }
         },
         "responses": {
-          "200": { "description": "Reserva atualizada com sucesso" },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/NotFound" }
+          "200": {
+            "description": "Reserva atualizada com sucesso. Retorna os dados completos da reserva com os novos horários.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Reserva" },
+                "example": {
+                  "id": 1, "sala_id": 1, "usuario_id": 2,
+                  "inicio": "2026-07-10 10:00", "fim": "2026-07-10 12:00",
+                  "preco_hora_reservado": 50.0,
+                  "message": "Reserva atualizada com sucesso!"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Operação inválida — nenhum campo enviado, datas inconsistentes, reserva finalizada, tentativa de mover início de reserva em andamento, ou conflito de horário.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Não é possível alterar uma reserva já finalizada." }
+              }
+            }
+          },
+          "404": {
+            "description": "Nenhuma reserva encontrada com o ID informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Reserva não encontrada." }
+              }
+            }
+          }
         }
       },
       "delete": {
         "tags": ["Reservas"],
         "summary": "Cancelar reserva",
-        "description": "Cancela uma reserva futura. Reservas passadas ou em andamento não podem ser canceladas.",
-        "parameters": [{ "$ref": "#/components/parameters/ReservaId" }],
+        "description": "Cancela e remove permanentemente uma reserva futura. Não é possível cancelar reservas que já estejam em andamento ou finalizadas.",
+        "parameters": [
+          { "$ref": "#/components/parameters/ReservaId" },
+          { "$ref": "#/components/parameters/XTimezone" }
+        ],
         "responses": {
-          "200": { "description": "Reserva cancelada com sucesso" },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/NotFound" }
-        }
-      }
-    },
- 
-    "/manutencoes/{id}": {
-      "delete": {
-        "tags": ["Salas"],
-        "summary": "Remover agendamento de manutenção",
-        "description": "Exclui uma manutenção agendada, liberando a sala para novas reservas.",
-        "parameters": [{ "$ref": "#/components/parameters/ManutencaoId" }],
-        "responses": {
-          "200": { "description": "Manutenção removida com sucesso" },
-          "404": { "$ref": "#/components/responses/NotFound" }
+          "200": {
+            "description": "Reserva cancelada com sucesso.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Mensagem" },
+                "example": { "message": "Reserva cancelada com sucesso!" }
+              }
+            }
+          },
+          "400": {
+            "description": "Cancelamento bloqueado — a reserva já está em andamento ou já foi finalizada.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Não é possível cancelar uma reserva em andamento." }
+              }
+            }
+          },
+          "404": {
+            "description": "Nenhuma reserva encontrada com o ID informado.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Reserva não encontrada." }
+              }
+            }
+          }
         }
       }
     }
@@ -341,189 +894,216 @@
         "name": "id",
         "in": "path",
         "required": true,
-        "schema": { "type": "integer" },
-        "description": "ID da sala"
+        "schema": { "type": "integer", "example": 1 },
+        "description": "ID único da sala."
       },
       "ReservaId": {
         "name": "id",
         "in": "path",
         "required": true,
-        "schema": { "type": "integer" },
-        "description": "ID da reserva"
+        "schema": { "type": "integer", "example": 1 },
+        "description": "ID único da reserva."
       },
       "UserId": {
         "name": "id",
         "in": "path",
         "required": true,
-        "schema": { "type": "integer" },
-        "description": "ID do usuário"
+        "schema": { "type": "integer", "example": 1 },
+        "description": "ID único do usuário."
       },
       "ManutencaoId": {
         "name": "id",
         "in": "path",
         "required": true,
-        "schema": { "type": "integer" },
-        "description": "ID da manutenção"
+        "schema": { "type": "integer", "example": 1 },
+        "description": "ID único da manutenção."
+      },
+      "XTimezone": {
+        "name": "X-Timezone",
+        "in": "header",
+        "required": false,
+        "schema": { "type": "string", "example": "America/Sao_Paulo" },
+        "description": "Fuso horário do cliente (formato IANA, ex: `America/Sao_Paulo`, `America/Manaus`). Usado para calcular o horário atual nas validações de conflito e status. Padrão: `America/Sao_Paulo`."
       }
     },
     "responses": {
       "BadRequest": {
-        "description": "Requisição inválida",
-        "content": {
-          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
-        }
+        "description": "Requisição inválida.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Unauthorized": {
-        "description": "Credenciais inválidas",
-        "content": {
-          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
-        }
+        "description": "Credenciais inválidas.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "NotFound": {
-        "description": "Recurso não encontrado",
-        "content": {
-          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
-        }
+        "description": "Recurso não encontrado.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Conflict": {
-        "description": "Conflito de dados (ex: e-mail duplicado)",
-        "content": {
-          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
-        }
+        "description": "Conflito de dados.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       }
     },
     "schemas": {
       "Error": {
         "type": "object",
         "properties": {
-          "error": { "type": "string" }
+          "error": { "type": "string", "description": "Mensagem descritiva do erro ocorrido." }
+        }
+      },
+      "Mensagem": {
+        "type": "object",
+        "properties": {
+          "message": { "type": "string", "description": "Mensagem de confirmação da operação." }
         }
       },
       "UsuarioRegistro": {
         "type": "object",
         "required": ["nome", "email", "senha"],
         "properties": {
-          "nome":  { "type": "string", "example": "Roberto Silva" },
-          "email": { "type": "string", "format": "email", "example": "roberto@empresa.com" },
-          "senha": { "type": "string", "minLength": 6, "example": "senha123" },
-          "role":  { "type": "string", "enum": ["user", "admin"], "default": "user" }
+          "nome":  { "type": "string", "description": "Nome completo do usuário.", "example": "João Silva" },
+          "email": { "type": "string", "format": "email", "description": "Endereço de e-mail único. Deve conter '@' e '.'.", "example": "joao@empresa.com" },
+          "senha": { "type": "string", "minLength": 6, "description": "Senha com no mínimo 6 caracteres.", "example": "minhasenha123" },
+          "role":  { "type": "string", "enum": ["user", "admin"], "default": "user", "description": "Perfil de acesso. Para `admin`, o header `Authorization: Bearer <token>` de um admin existente é obrigatório; caso contrário, o valor é forçado para `user`." }
         }
       },
       "UsuarioLogin": {
         "type": "object",
         "required": ["email", "senha"],
         "properties": {
-          "email": { "type": "string", "format": "email" },
-          "senha": { "type": "string" }
+          "email": { "type": "string", "format": "email", "description": "E-mail cadastrado na plataforma.", "example": "admin@salasphere.com" },
+          "senha": { "type": "string", "description": "Senha da conta.", "example": "admin123" }
         }
       },
       "UsuarioComToken": {
         "type": "object",
         "properties": {
-          "id":      { "type": "integer" },
-          "nome":    { "type": "string" },
-          "email":   { "type": "string" },
-          "role":    { "type": "string" },
-          "token":   { "type": "string", "description": "Token de sessão (SHA-256)" },
-          "message": { "type": "string" }
+          "id":      { "type": "integer", "description": "ID único do usuário gerado pelo banco.", "example": 1 },
+          "nome":    { "type": "string", "description": "Nome completo do usuário.", "example": "Administrador" },
+          "email":   { "type": "string", "description": "E-mail do usuário.", "example": "admin@salasphere.com" },
+          "role":    { "type": "string", "enum": ["user", "admin"], "description": "Perfil de acesso do usuário.", "example": "admin" },
+          "token":   { "type": "string", "description": "Token de autenticação SHA-256. Use-o no header `Authorization: Bearer <token>`.", "example": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b3fae8abed4e4f8e4a1f1c7d2" },
+          "message": { "type": "string", "description": "Mensagem de confirmação.", "example": "Login realizado com sucesso!" }
+        }
+      },
+      "UsuarioComMensagem": {
+        "type": "object",
+        "properties": {
+          "id":        { "type": "integer", "example": 2 },
+          "nome":      { "type": "string", "example": "João da Silva Santos" },
+          "email":     { "type": "string", "example": "joao.novo@empresa.com" },
+          "role":      { "type": "string", "enum": ["user", "admin"], "example": "user" },
+          "criado_em": { "type": "string", "description": "Data e hora de cadastro no formato YYYY-MM-DD HH:MM.", "example": "2026-06-01 09:00" },
+          "message":   { "type": "string", "example": "Usuário atualizado com sucesso!" }
         }
       },
       "Usuario": {
         "type": "object",
         "properties": {
-          "id":         { "type": "integer" },
-          "nome":       { "type": "string" },
-          "email":      { "type": "string" },
-          "role":       { "type": "string", "enum": ["user", "admin"] },
-          "criado_em":  { "type": "string", "format": "date-time" }
+          "id":        { "type": "integer", "description": "ID único do usuário.", "example": 1 },
+          "nome":      { "type": "string", "description": "Nome completo do usuário.", "example": "Administrador" },
+          "email":     { "type": "string", "description": "Endereço de e-mail do usuário.", "example": "admin@salasphere.com" },
+          "role":      { "type": "string", "enum": ["user", "admin"], "description": "Perfil de acesso: `user` (padrão) ou `admin`.", "example": "admin" },
+          "criado_em": { "type": "string", "description": "Data e hora de cadastro no formato YYYY-MM-DD HH:MM.", "example": "2026-06-01 09:00" }
         }
       },
       "UsuarioUpdate": {
         "type": "object",
         "properties": {
-          "nome":  { "type": "string" },
-          "email": { "type": "string", "format": "email" },
-          "senha": { "type": "string", "minLength": 6 },
-          "role":  { "type": "string", "enum": ["user", "admin"] }
+          "nome":  { "type": "string", "description": "Novo nome completo do usuário.", "example": "João da Silva Santos" },
+          "email": { "type": "string", "format": "email", "description": "Novo e-mail. Deve conter '@' e '.' e não pode estar em uso por outro usuário.", "example": "joao.novo@empresa.com" },
+          "senha": { "type": "string", "minLength": 6, "description": "Nova senha com no mínimo 6 caracteres.", "example": "novaSenha789" },
+          "role":  { "type": "string", "enum": ["user", "admin"], "description": "Novo perfil de acesso.", "example": "user" }
+        }
+      },
+      "TokenResponse": {
+        "type": "object",
+        "properties": {
+          "usuario_id":           { "type": "integer", "description": "ID do usuário.", "example": 1 },
+          "nome":                 { "type": "string", "description": "Nome do usuário.", "example": "Administrador" },
+          "role":                 { "type": "string", "description": "Perfil de acesso do usuário.", "example": "admin" },
+          "token":                { "type": "string", "description": "Hash SHA-256 do token de autenticação.", "example": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b3fae8abed4e4f8e4a1f1c7d2" },
+          "authorization_header": { "type": "string", "description": "Valor pronto para copiar e usar no header `Authorization`.", "example": "Bearer 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b3fae8abed4e4f8e4a1f1c7d2" }
         }
       },
       "SalaCreate": {
         "type": "object",
         "required": ["nome", "tipo", "capacidade", "preco_hora"],
         "properties": {
-          "nome":       { "type": "string", "example": "Sala de Reunião Alpha" },
-          "tipo":       { "type": "string", "enum": ["reuniao", "privativa", "desk"] },
-          "capacidade": { "type": "integer", "minimum": 1 },
-          "preco_hora": { "type": "number", "minimum": 0 },
-          "status":     { "type": "string", "enum": ["disponivel"], "default": "disponivel", "description": "Apenas 'disponivel' é aceito. O status 'manutencao' é computado dinamicamente pela presença de registros na tabela manutencoes." }
+          "nome":       { "type": "string", "description": "Nome de identificação da sala.", "example": "Sala de Reunião Omega" },
+          "tipo":       { "type": "string", "enum": ["reuniao", "privativa", "desk"], "description": "Categoria da sala: `reuniao` (sala compartilhada para reuniões), `privativa` (escritório fechado) ou `desk` (estação de trabalho individual).", "example": "reuniao" },
+          "capacidade": { "type": "integer", "minimum": 1, "description": "Número máximo de pessoas que a sala comporta.", "example": 12 },
+          "preco_hora": { "type": "number", "minimum": 0, "description": "Preço de locação por hora em reais (R$). Snapshotizado no momento de cada reserva.", "example": 80.0 },
+          "status":     { "type": "string", "enum": ["disponivel"], "default": "disponivel", "description": "Status inicial da sala. Aceita apenas `disponivel`. O status `manutencao` é calculado dinamicamente com base nos registros da tabela de manutenções.", "example": "disponivel" }
         }
       },
       "SalaUpdate": {
         "type": "object",
         "properties": {
-          "nome":       { "type": "string" },
-          "tipo":       { "type": "string", "enum": ["reuniao", "privativa", "desk"] },
-          "capacidade": { "type": "integer", "minimum": 1 },
-          "preco_hora": { "type": "number", "minimum": 0 },
-          "status":     { "type": "string", "enum": ["disponivel"], "description": "Apenas 'disponivel' é aceito no input. Mantenções são gerenciadas via POST /salas/{id}/manutencoes." }
-        }
-      },
-      "Reserva": {
-        "type": "object",
-        "properties": {
-          "id":                   { "type": "integer" },
-          "sala_id":              { "type": "integer" },
-          "usuario_id":           { "type": "integer", "nullable": true },
-          "inicio":               { "type": "string", "example": "2026-05-30 14:00" },
-          "fim":                  { "type": "string", "example": "2026-05-30 16:00" },
-          "preco_hora_reservado": { "type": "number" }
+          "nome":       { "type": "string", "description": "Novo nome da sala.", "example": "Sala de Reunião Alpha Plus" },
+          "tipo":       { "type": "string", "enum": ["reuniao", "privativa", "desk"], "description": "Novo tipo da sala.", "example": "reuniao" },
+          "capacidade": { "type": "integer", "minimum": 1, "description": "Nova capacidade máxima. Se reduzida com reservas futuras ativas, a operação prossegue mas um `warnings` é incluído na resposta.", "example": 15 },
+          "preco_hora": { "type": "number", "minimum": 0, "description": "Novo preço por hora. Não afeta o `preco_hora_reservado` de reservas já criadas.", "example": 95.0 },
+          "status":     { "type": "string", "enum": ["disponivel"], "description": "Apenas `disponivel` é aceito. Manutenções são gerenciadas via `POST /salas/{id}/manutencoes`.", "example": "disponivel" }
         }
       },
       "SalaComReservas": {
         "type": "object",
         "properties": {
-          "id":         { "type": "integer" },
-          "nome":       { "type": "string" },
-          "tipo":       { "type": "string" },
-          "capacidade": { "type": "integer" },
-          "preco_hora": { "type": "number" },
-          "status":     { "type": "string" },
-          "reservas":   { "type": "array", "items": { "$ref": "#/components/schemas/Reserva" } },
-          "manutencoes": { "type": "array", "items": { "$ref": "#/components/schemas/Manutencao" } },
-          "warnings":   { "type": "array", "items": { "type": "string" }, "description": "Alertas operacionais opcionais" }
+          "id":          { "type": "integer", "description": "ID único da sala.", "example": 1 },
+          "nome":        { "type": "string", "description": "Nome da sala.", "example": "Sala de Reunião Alpha" },
+          "tipo":        { "type": "string", "enum": ["reuniao", "privativa", "desk"], "description": "Categoria da sala.", "example": "reuniao" },
+          "capacidade":  { "type": "integer", "description": "Número máximo de pessoas.", "example": 10 },
+          "preco_hora":  { "type": "number", "description": "Preço atual de locação por hora (R$).", "example": 50.0 },
+          "status":      { "type": "string", "enum": ["disponivel", "manutencao"], "description": "Status calculado dinamicamente. `manutencao` quando há manutenção ativa no momento da consulta.", "example": "disponivel" },
+          "reservas":    { "type": "array", "items": { "$ref": "#/components/schemas/Reserva" }, "description": "Lista de todas as reservas associadas à sala." },
+          "manutencoes": { "type": "array", "items": { "$ref": "#/components/schemas/Manutencao" }, "description": "Lista de todos os períodos de manutenção associados à sala." },
+          "warnings":    { "type": "array", "items": { "type": "string" }, "description": "Alertas operacionais. Presente apenas no PATCH quando a capacidade é reduzida com reservas futuras ativas." }
+        }
+      },
+      "Reserva": {
+        "type": "object",
+        "properties": {
+          "id":                   { "type": "integer", "description": "ID único da reserva.", "example": 1 },
+          "sala_id":              { "type": "integer", "description": "ID da sala reservada.", "example": 1 },
+          "usuario_id":           { "type": "integer", "nullable": true, "description": "ID do usuário que fez a reserva. Pode ser `null` para reservas anônimas.", "example": 2 },
+          "inicio":               { "type": "string", "description": "Data e hora de início da reserva (YYYY-MM-DD HH:MM).", "example": "2026-06-25 14:00" },
+          "fim":                  { "type": "string", "description": "Data e hora de término da reserva (YYYY-MM-DD HH:MM).", "example": "2026-06-25 16:00" },
+          "preco_hora_reservado": { "type": "number", "description": "Preço por hora da sala no momento em que a reserva foi criada (snapshot). Não se altera mesmo que o preço da sala mude.", "example": 50.0 }
         }
       },
       "Manutencao": {
         "type": "object",
         "properties": {
-          "id":      { "type": "integer" },
-          "sala_id": { "type": "integer" },
-          "inicio":  { "type": "string", "example": "2026-05-30 14:00" },
-          "fim":     { "type": "string", "example": "2026-05-30 16:00" }
+          "id":      { "type": "integer", "description": "ID único da manutenção.", "example": 1 },
+          "sala_id": { "type": "integer", "description": "ID da sala em manutenção.", "example": 5 },
+          "inicio":  { "type": "string", "description": "Data e hora de início da manutenção (YYYY-MM-DD HH:MM).", "example": "2026-06-25 08:00" },
+          "fim":     { "type": "string", "description": "Data e hora de término da manutenção (YYYY-MM-DD HH:MM).", "example": "2026-06-25 20:00" }
         }
       },
       "ManutencaoCreate": {
         "type": "object",
         "required": ["inicio", "fim"],
         "properties": {
-          "inicio": { "type": "string", "example": "2026-05-30 14:00" },
-          "fim":    { "type": "string", "example": "2026-05-30 16:00" }
+          "inicio": { "type": "string", "description": "Data e hora de início da manutenção. Aceita `YYYY-MM-DD HH:MM` ou ISO 8601 (`YYYY-MM-DDTHH:MM`). Não pode ser no passado.", "example": "2026-07-10 08:00" },
+          "fim":    { "type": "string", "description": "Data e hora de término da manutenção. Deve ser posterior ao `inicio`.", "example": "2026-07-10 20:00" }
         }
       },
       "ReservaCreate": {
         "type": "object",
-        "required": ["inicio", "fim"],
+        "required": ["sala_id", "inicio", "fim"],
         "properties": {
-          "inicio":      { "type": "string", "example": "2026-05-30 14:00" },
-          "fim":         { "type": "string", "example": "2026-05-30 16:00" },
-          "usuario_id":  { "type": "integer", "nullable": true }
+          "sala_id":    { "type": "integer", "description": "ID da sala a ser reservada.", "example": 1 },
+          "inicio":     { "type": "string", "description": "Data e hora de início da reserva. Aceita `YYYY-MM-DD HH:MM` ou ISO 8601 (`YYYY-MM-DDTHH:MM`). Não pode ser no passado.", "example": "2026-07-10 09:00" },
+          "fim":        { "type": "string", "description": "Data e hora de término da reserva. Deve ser posterior ao `inicio`.", "example": "2026-07-10 11:00" },
+          "usuario_id": { "type": "integer", "nullable": true, "description": "ID do usuário responsável pela reserva. Opcional — omita ou envie `null` para reservas anônimas.", "example": 2 }
         }
       },
       "ReservaUpdate": {
         "type": "object",
         "properties": {
-          "inicio": { "type": "string", "example": "2026-05-30 14:00" },
-          "fim":    { "type": "string", "example": "2026-05-30 17:00" }
+          "inicio": { "type": "string", "description": "Novo horário de início. Aceita `YYYY-MM-DD HH:MM` ou ISO 8601. Não pode ser movido para o passado. Não pode ser alterado se a reserva já estiver em andamento.", "example": "2026-07-10 10:00" },
+          "fim":    { "type": "string", "description": "Novo horário de término. Deve ser posterior ao `inicio`. Pode ser estendido mesmo com a reserva em andamento.", "example": "2026-07-10 12:00" }
         }
       }
     }

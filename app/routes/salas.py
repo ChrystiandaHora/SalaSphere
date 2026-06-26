@@ -90,7 +90,6 @@ def register_salas_routes(app):
             tuple: Uma resposta JSON do Flask contendo a lista de salas e o código de
                 status HTTP (200).
         """
-        tz = request.headers.get("X-Timezone", "America/Sao_Paulo")
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM salas")
@@ -255,9 +254,11 @@ def register_salas_routes(app):
         updated = cursor.fetchone()
         cursor.execute("SELECT * FROM reservas WHERE sala_id = ? ORDER BY inicio ASC", (sala_id,))
         reservas = [reserva_to_dict(r) for r in cursor.fetchall()]
+        cursor.execute("SELECT * FROM manutencoes WHERE sala_id = ? ORDER BY inicio ASC", (sala_id,))
+        manutencoes = [manutencao_to_dict(m) for m in cursor.fetchall()]
         conn.close()
 
-        resp = {**sala_to_dict(updated, reservas), "message": "Sala atualizada com sucesso!"}
+        resp = {**sala_to_dict(updated, reservas, manutencoes), "message": "Sala atualizada com sucesso!"}
         if warnings:
             resp["warnings"] = warnings
         return jsonify(resp), 200
@@ -302,109 +303,6 @@ def register_salas_routes(app):
         conn.commit()
         conn.close()
         return jsonify({"message": "Sala removida com sucesso!"}), 200
-
-    # Rota acoplada de reservas por sala
-    @app.route("/salas/<int:sala_id>/reservar", methods=["POST"])
-    def criar_reserva(sala_id):
-        """Agenda uma nova reserva para uma sala específica.
-
-        Impede a reserva se o horário de início for no passado, se houver conflitos com
-        reservas existentes no mesmo período ou se houver manutenção agendada.
-
-        Args:
-            sala_id: O ID único da sala a ser reservada.
-
-        Returns:
-            tuple: Uma resposta JSON do Flask contendo a reserva gerada e o código
-                de status HTTP (201, 400 ou 404).
-        """
-        data = request.get_json()
-        if not data:
-            return jsonify({"error": "Dados inválidos."}), 400
-
-        inicio_raw = data.get("inicio")
-        fim_raw = data.get("fim")
-        usuario_id = data.get("usuario_id")
-
-        if not inicio_raw or not fim_raw:
-            return jsonify({"error": "Início e fim são obrigatórios."}), 400
-
-        inicio = format_dt(inicio_raw)
-        fim = format_dt(fim_raw)
-
-        if inicio >= fim:
-            return jsonify({"error": "O início deve ser anterior ao fim."}), 400
-
-        tz = request.headers.get("X-Timezone", "America/Sao_Paulo")
-        now = get_now(tz)
-        if inicio < now:
-            return jsonify({"error": "O horário de início não pode ser no passado."}), 400
-
-        conn = get_db_connection()
-        cursor = conn.cursor()
-
-        cursor.execute("SELECT status, preco_hora FROM salas WHERE id = ?", (sala_id,))
-        sala = cursor.fetchone()
-        if not sala:
-            conn.close()
-            return jsonify({"error": "Sala não encontrada."}), 404
-
-        # Como o status de manutenção é dinâmico, verificamos se há manutenção
-        # ativa/agendada para o período solicitado.
-        cursor.execute(
-            """
-            SELECT id, inicio, fim FROM manutencoes
-            WHERE sala_id = ? AND (? < fim AND ? > inicio)
-            LIMIT 1
-        """,
-            (sala_id, inicio, fim),
-        )
-        manutencao_conflito = cursor.fetchone()
-        if manutencao_conflito:
-            conn.close()
-            msg = (
-                f"Conflito! A sala possui uma manutenção agendada de "
-                f"{manutencao_conflito['inicio']} a {manutencao_conflito['fim']} e "
-                f"não aceita novas reservas."
-            )
-            return jsonify({"error": msg}), 400
-
-        cursor.execute(
-            """
-            SELECT id, inicio, fim FROM reservas
-            WHERE sala_id = ? AND (? < fim AND ? > inicio)
-            LIMIT 1
-        """,
-            (sala_id, inicio, fim),
-        )
-        conflito = cursor.fetchone()
-        if conflito:
-            conn.close()
-            msg = f"Conflito de horário! Já existe uma reserva de {conflito['inicio']} a {conflito['fim']}."
-            return jsonify({"error": msg}), 400
-
-        cursor.execute(
-            """
-            INSERT INTO reservas (sala_id, usuario_id, inicio, fim, preco_hora_reservado)
-            VALUES (?, ?, ?, ?, ?)
-        """,
-            (sala_id, usuario_id, inicio, fim, sala["preco_hora"]),
-        )
-        reserva_id = cursor.lastrowid
-        conn.commit()
-        conn.close()
-
-        return jsonify(
-            {
-                "id": reserva_id,
-                "sala_id": sala_id,
-                "usuario_id": usuario_id,
-                "inicio": inicio,
-                "fim": fim,
-                "preco_hora_reservado": sala["preco_hora"],
-                "message": "Reserva criada com sucesso!",
-            }
-        ), 201
 
     @app.route("/salas/<int:sala_id>/manutencoes", methods=["POST"])
     def criar_manutencao(sala_id):

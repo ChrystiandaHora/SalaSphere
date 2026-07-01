@@ -2,7 +2,7 @@
 
 from flask import request, jsonify
 from app.database import get_db_connection
-from app.utils.helpers import sala_to_dict, reserva_to_dict, manutencao_to_dict, format_dt, get_now
+from app.utils.helpers import sala_to_dict, reserva_to_dict, manutencao_to_dict, format_dt, get_now, admin_required
 
 
 def register_salas_routes(app):
@@ -13,6 +13,7 @@ def register_salas_routes(app):
     """
 
     @app.route("/salas", methods=["POST"])
+    @admin_required
     def cadastrar_sala():
         """Cadastra uma nova sala de coworking no banco de dados.
 
@@ -110,8 +111,7 @@ def register_salas_routes(app):
             sid = m["sala_id"]
             manutencoes_by_sala.setdefault(sid, []).append(manutencao_to_dict(m))
 
-        tz = request.headers.get("X-Timezone", "America/Sao_Paulo")
-        now = get_now(tz)
+        now = get_now()
         salas_list = []
         for s in salas_rows:
             sid = s["id"]
@@ -157,8 +157,7 @@ def register_salas_routes(app):
         manutencoes = [manutencao_to_dict(m) for m in cursor.fetchall()]
         conn.close()
 
-        tz = request.headers.get("X-Timezone", "America/Sao_Paulo")
-        now = get_now(tz)
+        now = get_now()
         status = sala["status"]
         for m in manutencoes:
             if m["inicio"] <= now <= m["fim"]:
@@ -171,6 +170,7 @@ def register_salas_routes(app):
         return jsonify(sala_to_dict(sala_dict, reservas, manutencoes)), 200
 
     @app.route("/salas/<int:sala_id>", methods=["PATCH"])
+    @admin_required
     def atualizar_sala(sala_id):
         """Atualiza os campos cadastrais de uma sala pelo seu ID.
 
@@ -214,8 +214,7 @@ def register_salas_routes(app):
                 if cap <= 0:
                     raise ValueError()
                 if cap < sala["capacidade"]:
-                    tz = request.headers.get("X-Timezone", "America/Sao_Paulo")
-                    now = get_now(tz)
+                    now = get_now()
                     cursor.execute("SELECT COUNT(*) FROM reservas WHERE sala_id = ? AND fim > ?", (sala_id, now))
                     if cursor.fetchone()[0] > 0:
                         warnings.append("A capacidade foi reduzida, mas existem reservas futuras ativas cadastradas.")
@@ -264,6 +263,7 @@ def register_salas_routes(app):
         return jsonify(resp), 200
 
     @app.route("/salas/<int:sala_id>", methods=["DELETE"])
+    @admin_required
     def deletar_sala(sala_id):
         """Remove uma sala do sistema pelo seu ID.
 
@@ -284,8 +284,7 @@ def register_salas_routes(app):
             return jsonify({"error": "Sala não encontrada."}), 404
 
         # Verificar se existem reservas futuras ou em andamento (fim > agora)
-        tz = request.headers.get("X-Timezone", "America/Sao_Paulo")
-        now = get_now(tz)
+        now = get_now()
         cursor.execute("SELECT COUNT(*) as count FROM reservas WHERE sala_id = ? AND fim > ?", (sala_id, now))
         if cursor.fetchone()["count"] > 0:
             conn.close()
@@ -305,6 +304,7 @@ def register_salas_routes(app):
         return jsonify({"message": "Sala removida com sucesso!"}), 200
 
     @app.route("/salas/<int:sala_id>/manutencoes", methods=["POST"])
+    @admin_required
     def criar_manutencao(sala_id):
         """Agenda uma nova manutenção para uma sala específica.
 
@@ -334,8 +334,7 @@ def register_salas_routes(app):
         if inicio >= fim:
             return jsonify({"error": "O início deve ser anterior ao fim."}), 400
 
-        tz = request.headers.get("X-Timezone", "America/Sao_Paulo")
-        now = get_now(tz)
+        now = get_now()
         if inicio < now:
             return jsonify({"error": "O horário de início não pode ser no passado."}), 400
 

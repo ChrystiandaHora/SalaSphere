@@ -75,8 +75,7 @@ def register_reservas_routes(app):
         if inicio >= fim:
             return jsonify({"error": "O início deve ser anterior ao fim."}), 400
 
-        tz = request.headers.get("X-Timezone", "America/Sao_Paulo")
-        now = get_now(tz)
+        now = get_now()
         if inicio < now:
             return jsonify({"error": "O horário de início não pode ser no passado."}), 400
 
@@ -165,8 +164,7 @@ def register_reservas_routes(app):
             conn.close()
             return jsonify({"error": "Reserva não encontrada."}), 404
 
-        tz = request.headers.get("X-Timezone", "America/Sao_Paulo")
-        now = get_now(tz)
+        now = get_now()
         if reserva["fim"] < now:
             conn.close()
             return jsonify({"error": "Não é possível cancelar uma reserva já finalizada."}), 400
@@ -212,8 +210,7 @@ def register_reservas_routes(app):
             conn.close()
             return jsonify({"error": "Reserva não encontrada."}), 404
 
-        tz = request.headers.get("X-Timezone", "America/Sao_Paulo")
-        now = get_now(tz)
+        now = get_now()
         if reserva["fim"] < now:
             conn.close()
             return jsonify({"error": "Não é possível alterar uma reserva já finalizada."}), 400

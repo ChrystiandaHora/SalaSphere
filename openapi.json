@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "SalaSphere API",
-    "description": "API REST completa para o sistema de gerenciamento de espaços de coworking SalaSphere.\n\nPermite cadastrar e gerenciar salas, criar e cancelar reservas, agendar manutenções e administrar usuários.\n\n**Status de salas:** o campo `status` é calculado dinamicamente — se houver uma manutenção ativa para o horário atual, a sala aparece como `manutencao`, independentemente do valor salvo no banco.\n\n**Fuso horário:** envie o header `X-Timezone` (ex: `America/Sao_Paulo`) nas rotas de reservas e salas para que as comparações de data/hora usem o fuso correto do cliente. Se omitido, o padrão é `America/Sao_Paulo`.\n\n**Autenticação:** o token retornado no login é um hash SHA-256 estático. Para criar um usuário admin, envie-o no header `Authorization: Bearer <token>`.",
+    "description": "API REST completa para o sistema de gerenciamento de espaços de coworking SalaSphere.\n\nPermite cadastrar e gerenciar salas, criar e cancelar reservas, agendar manutenções e administrar usuários.\n\n**Status de salas:** o campo `status` é calculado dinamicamente — se houver uma manutenção ativa para o horário atual, a sala aparece como `manutencao`, independentemente do valor salvo no banco.\n\n**Fuso horário:** toda a lógica de datas e horas da aplicação é baseada no fuso horário `America/Sao_Paulo` (Brasília).\n\n**Autenticação:** o token retornado no login é um hash SHA-256 estático. Para criar um usuário admin, envie-o no header `Authorization: Bearer <token>`.",
     "version": "2.0.0",
     "contact": {
       "name": "Equipe SalaSphere",
@@ -16,7 +16,6 @@
     }
   ],
   "tags": [
-    { "name": "Autenticação", "description": "Registro, login e recuperação de token de usuários" },
     { "name": "Usuários",     "description": "CRUD completo de perfis de usuário da plataforma" },
     { "name": "Salas",        "description": "Gerenciamento de espaços de coworking e agendamento de manutenções" },
     { "name": "Reservas",     "description": "Criação, listagem, edição e cancelamento de reservas de salas" }
@@ -25,7 +24,7 @@
 
     "/usuarios/registrar": {
       "post": {
-        "tags": ["Autenticação"],
+        "tags": ["Usuários"],
         "summary": "Cadastrar novo usuário",
         "description": "Cria uma nova conta na plataforma e retorna o token de autenticação.\n\n**Validações:**\n- `nome`, `email` e `senha` são obrigatórios\n- O e-mail deve conter `@` e `.` e não pode já estar cadastrado\n- A senha deve ter pelo menos 6 caracteres\n- O campo `role` aceita `user` ou `admin`. Para criar um `admin`, o header `Authorization: Bearer <token>` de um administrador existente é obrigatório — caso contrário, o `role` é forçado para `user` sem erro.",
         "parameters": [
@@ -107,7 +106,7 @@
 
     "/usuarios/login": {
       "post": {
-        "tags": ["Autenticação"],
+        "tags": ["Usuários"],
         "summary": "Login de usuário",
         "description": "Autentica o usuário com e-mail e senha. Retorna os dados do perfil e o token de autenticação que deve ser usado no header `Authorization` de rotas protegidas.\n\n**Credenciais padrão do seed:**\n- Admin: `admin@salasphere.com` / `admin123`\n- Usuário: `roberto@spacecorporate.com` / `senha123`",
         "requestBody": {
@@ -326,7 +325,7 @@
 
     "/usuarios/{id}/token": {
       "get": {
-        "tags": ["Autenticação"],
+        "tags": ["Usuários"],
         "summary": "Visualizar bearer token do usuário",
         "description": "Retorna o token de autenticação de um usuário pelo ID, junto com o valor pronto para usar no header `Authorization`.\n\n**Fluxo para criar um usuário admin:**\n1. `GET /usuarios` — descubra o ID de um admin existente\n2. `GET /usuarios/{id}/token` — copie o campo `authorization_header`\n3. `POST /usuarios/registrar` — envie `role: admin` no body e cole o valor copiado no header `Authorization`",
         "parameters": [{ "$ref": "#/components/parameters/UserId" }],
@@ -364,7 +363,6 @@
         "tags": ["Salas"],
         "summary": "Listar todas as salas",
         "description": "Retorna todos os espaços de coworking cadastrados. Cada sala inclui suas reservas e manutenções associadas.\n\nO campo `status` é calculado dinamicamente: se houver uma manutenção cujo período abranja o horário atual (conforme o fuso informado), o status retornado é `manutencao`.",
-        "parameters": [{ "$ref": "#/components/parameters/XTimezone" }],
         "responses": {
           "200": {
             "description": "Lista de salas retornada com sucesso.",
@@ -380,6 +378,11 @@
         "tags": ["Salas"],
         "summary": "Cadastrar nova sala",
         "description": "Cria um novo espaço de coworking no sistema. O status inicial é sempre `disponivel` — manutenções são gerenciadas separadamente via `POST /salas/{id}/manutencoes`.\n\n**Validações:**\n- `nome`, `tipo`, `capacidade` e `preco_hora` são obrigatórios\n- `tipo` aceita apenas: `reuniao`, `privativa` ou `desk`\n- `capacidade` e `preco_hora` devem ser valores numéricos positivos\n- `status` aceita apenas `disponivel` na criação",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -442,7 +445,8 @@
                 "example": { "error": "Tipo inválido. Deve ser 'reuniao', 'privativa' ou 'desk'." }
               }
             }
-          }
+          },
+          "403": { "$ref": "#/components/responses/Forbidden" }
         }
       }
     },
@@ -453,8 +457,7 @@
         "summary": "Detalhar sala",
         "description": "Retorna os dados completos de uma sala específica com todas as suas reservas e manutenções associadas, e o status calculado dinamicamente para o horário atual.",
         "parameters": [
-          { "$ref": "#/components/parameters/SalaId" },
-          { "$ref": "#/components/parameters/XTimezone" }
+          { "$ref": "#/components/parameters/SalaId" }
         ],
         "responses": {
           "200": {
@@ -479,8 +482,12 @@
         "summary": "Atualizar sala",
         "description": "Atualiza parcialmente os dados cadastrais de uma sala. Envie apenas os campos que deseja modificar.\n\n**Validações:**\n- `tipo` aceita apenas `reuniao`, `privativa` ou `desk`\n- `capacidade` deve ser um inteiro positivo\n- `preco_hora` deve ser um número positivo ou zero\n- `status` aceita apenas `disponivel` (manutenções são gerenciadas pela agenda)\n- Se a capacidade for reduzida e houver reservas futuras ativas, a operação é executada mas o campo `warnings` é incluído na resposta",
         "parameters": [
-          { "$ref": "#/components/parameters/SalaId" },
-          { "$ref": "#/components/parameters/XTimezone" }
+          { "$ref": "#/components/parameters/SalaId" }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
         ],
         "requestBody": {
           "required": true,
@@ -534,7 +541,8 @@
                 "example": { "error": "Sala não encontrada." }
               }
             }
-          }
+          },
+          "403": { "$ref": "#/components/responses/Forbidden" }
         }
       },
       "delete": {
@@ -542,8 +550,12 @@
         "summary": "Remover sala",
         "description": "Remove permanentemente uma sala do sistema. A exclusão é bloqueada se a sala possuir reservas ou manutenções ativas ou futuras (com `fim` posterior ao horário atual).",
         "parameters": [
-          { "$ref": "#/components/parameters/SalaId" },
-          { "$ref": "#/components/parameters/XTimezone" }
+          { "$ref": "#/components/parameters/SalaId" }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
         ],
         "responses": {
           "200": {
@@ -572,7 +584,8 @@
                 "example": { "error": "Sala não encontrada." }
               }
             }
-          }
+          },
+          "403": { "$ref": "#/components/responses/Forbidden" }
         }
       }
     },
@@ -583,8 +596,12 @@
         "summary": "Agendar manutenção para uma sala",
         "description": "Cria um período de manutenção para a sala. Durante esse período, a sala terá o status `manutencao` e não aceitará novas reservas.\n\n**Validações:**\n- `inicio` e `fim` são obrigatórios\n- `inicio` deve ser anterior a `fim`\n- `inicio` não pode ser no passado\n- O período não pode sobrepor reservas existentes\n- O período não pode sobrepor outras manutenções já agendadas\n\n**Formato de data:** `YYYY-MM-DD HH:MM` ou ISO 8601 (`YYYY-MM-DDTHH:MM`)",
         "parameters": [
-          { "$ref": "#/components/parameters/SalaId" },
-          { "$ref": "#/components/parameters/XTimezone" }
+          { "$ref": "#/components/parameters/SalaId" }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
         ],
         "requestBody": {
           "required": true,
@@ -642,7 +659,8 @@
                 "example": { "error": "Sala não encontrada." }
               }
             }
-          }
+          },
+          "403": { "$ref": "#/components/responses/Forbidden" }
         }
       }
     },
@@ -716,7 +734,6 @@
         "tags": ["Reservas"],
         "summary": "Criar reserva",
         "description": "Cria uma nova reserva para uma sala. O `sala_id` identifica a sala desejada e deve ser informado no corpo da requisição.\n\nO preço da hora (`preco_hora_reservado`) é snapshotizado automaticamente no momento da criação — alterações futuras no preço da sala não afetam reservas já criadas.\n\n**Validações:**\n- `sala_id`, `inicio` e `fim` são obrigatórios\n- `inicio` deve ser anterior a `fim`\n- `inicio` não pode ser no passado\n- O período não pode sobrepor nenhuma reserva existente da mesma sala\n- O período não pode sobrepor nenhuma manutenção agendada da mesma sala\n\n**Formato de data:** `YYYY-MM-DD HH:MM` ou ISO 8601 (`YYYY-MM-DDTHH:MM`)",
-        "parameters": [{ "$ref": "#/components/parameters/XTimezone" }],
         "requestBody": {
           "required": true,
           "content": {
@@ -730,15 +747,6 @@
                     "inicio": "2026-07-10 09:00",
                     "fim": "2026-07-10 11:00",
                     "usuario_id": 2
-                  }
-                },
-                "reserva_sem_usuario": {
-                  "summary": "Reserva anônima (sem usuário vinculado)",
-                  "value": {
-                    "sala_id": 3,
-                    "inicio": "2026-07-12 14:00",
-                    "fim": "2026-07-12 17:00",
-                    "usuario_id": null
                   }
                 }
               }
@@ -788,8 +796,7 @@
         "summary": "Editar reserva",
         "description": "Atualiza o horário de início e/ou fim de uma reserva existente. Pelo menos um dos campos deve ser informado.\n\n**Regras de negócio:**\n- Reservas já finalizadas (`fim` no passado) não podem ser alteradas\n- O novo `inicio` não pode ser movido para o passado\n- Se a reserva estiver **em andamento**, o campo `inicio` não pode ser alterado — apenas o `fim` pode ser estendido\n- O novo período não pode conflitar com outras reservas da mesma sala\n- O novo período não pode conflitar com manutenções agendadas da mesma sala\n\n**Formato de data:** `YYYY-MM-DD HH:MM` ou ISO 8601 (`YYYY-MM-DDTHH:MM`)",
         "parameters": [
-          { "$ref": "#/components/parameters/ReservaId" },
-          { "$ref": "#/components/parameters/XTimezone" }
+          { "$ref": "#/components/parameters/ReservaId" }
         ],
         "requestBody": {
           "required": true,
@@ -852,8 +859,7 @@
         "summary": "Cancelar reserva",
         "description": "Cancela e remove permanentemente uma reserva futura. Não é possível cancelar reservas que já estejam em andamento ou finalizadas.",
         "parameters": [
-          { "$ref": "#/components/parameters/ReservaId" },
-          { "$ref": "#/components/parameters/XTimezone" }
+          { "$ref": "#/components/parameters/ReservaId" }
         ],
         "responses": {
           "200": {
@@ -889,6 +895,13 @@
   },
 
   "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Insira o token SHA-256 de autenticação do administrador (obtenha via GET /usuarios/{id}/token)."
+      }
+    },
     "parameters": {
       "SalaId": {
         "name": "id",
@@ -917,13 +930,6 @@
         "required": true,
         "schema": { "type": "integer", "example": 1 },
         "description": "ID único da manutenção."
-      },
-      "XTimezone": {
-        "name": "X-Timezone",
-        "in": "header",
-        "required": false,
-        "schema": { "type": "string", "example": "America/Sao_Paulo" },
-        "description": "Fuso horário do cliente (formato IANA, ex: `America/Sao_Paulo`, `America/Manaus`). Usado para calcular o horário atual nas validações de conflito e status. Padrão: `America/Sao_Paulo`."
       }
     },
     "responses": {
@@ -942,6 +948,10 @@
       "Conflict": {
         "description": "Conflito de dados.",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Forbidden": {
+        "description": "Acesso negado. Apenas administradores podem executar esta ação.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" }, "example": { "error": "Acesso negado. Apenas administradores podem executar esta ação." } } }
       }
     },
     "schemas": {

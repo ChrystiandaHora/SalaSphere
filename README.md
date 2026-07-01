@@ -1,13 +1,13 @@
-# 🛠️ SalaSphere API — Sistema de Gestão de Coworking (Back-end)
+# SalaSphere API — Sistema de Gestão de Coworking (Back-end)
 
-Este é o back-end da aplicação **SalaSphere**, desenvolvido em **Python** utilizando **Flask** e **SQLite**. Ele funciona como uma API RESTful completa para gerenciar o cadastro de salas de coworking, agendamentos de reservas, janelas de manutenção e autenticação de usuários, possuindo controle de colisões de horários e suporte a fusos horários geográficos.
+Este é o back-end da aplicação **SalaSphere**, desenvolvido em **Python** utilizando **Flask** e **SQLite**. Ele funciona como uma API RESTful completa para gerenciar o cadastro de salas de coworking, agendamentos de reservas, janelas de manutenção e autenticação de usuários, possuindo controle de colisões de horários.
 
 ## Key Features
 
 - **Autenticação Stateless**: Geração de tokens simulados para controle de acesso.
 - **Gestão de Salas e Reservas**: Lógica de verificação matemática para evitar colisões de horários.
 - **Janelas de Manutenção Dinâmicas**: Relação de manutenções de salas com cálculo de status em tempo real.
-- **Sincronização de Fuso Horário**: Detecção do fuso horário geográfico do cliente via cabeçalho `X-Timezone`.
+- **Fuso Horário Centralizado**: Toda a lógica de datas e horas da aplicação é baseada no fuso horário `America/Sao_Paulo` (Brasília).
 - **Validação de Data Retroativa**: Bloqueio de reservas e manutenções no passado.
 - **Documentação Swagger / OpenAPI**: Documentação interativa em `/docs` e `/openapi.json`.
 
@@ -141,13 +141,13 @@ erDiagram
 ```
 
 * **reservas.preco_hora_reservado**: Registra o preço da hora no instante do agendamento para congelamento de custos históricos.
-* **manutencoes**: Tabela dedicada para agendar períodos em que a sala está sob reparo. As rotas de listagem alteram o status da sala para `"manutencao"` em tempo real caso a hora atual do fuso do cliente intersecte este intervalo.
+* **manutencoes**: Tabela dedicada para agendar períodos em que a sala está sob reparo. As rotas de listagem alteram o status da sala para `"manutencao"` em tempo real caso a hora atual intersecte este intervalo.
 
 ---
 
 ## Rotas da API
 
-### 👤 Autenticação e Usuários
+### Autenticação e Usuários
 * `POST /usuarios/registrar` - Cadastro de usuários.
 * `POST /usuarios/login` - Autenticação de usuários.
 * `GET /usuarios` - Listagem geral de usuários.
@@ -155,21 +155,21 @@ erDiagram
 * `PATCH /usuarios/<id>` - Edição de perfil e senhas.
 * `DELETE /usuarios/<id>` - Remoção de conta.
 
-### 🏢 Salas e Agenda
+### Salas e Agenda
 * `POST /salas` - Cadastro de salas (Apenas Admin).
 * `GET /salas` - Listagem geral de salas com reservas e manutenções acopladas.
 * `GET /salas/<id>` - Detalhamento da agenda de uma sala.
 * `PATCH /salas/<id>` - Edição de dados estruturais da sala (Apenas Admin).
 * `DELETE /salas/<id>` - Exclusão de sala em cascata (Apenas Admin).
 
-### 📅 Reservas e Manutenções
+### Reservas e Manutenções
 * `POST /salas/<id_sala>/reservar` - Criação de reserva (valida conflitos e datas passadas).
 * `PATCH /reservas/<id_reserva>` - Edição de horários da reserva.
 * `DELETE /reservas/<id_reserva>` - Cancelamento de reserva.
 * `POST /salas/<id_sala>/manutencoes` - Agendamento de manutenção de sala (Apenas Admin).
 * `DELETE /manutencoes/<id_manutencao>` - Cancelamento de janela de manutenção (Apenas Admin).
 
-### 📑 Documentação
+### Documentação
 * `GET /openapi.json` - Especificação OpenAPI JSON.
 * `GET /docs` - Interface interativa do Swagger UI.
 

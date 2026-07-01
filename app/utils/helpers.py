@@ -2,7 +2,9 @@
 
 import datetime
 import hashlib
+from functools import wraps
 from zoneinfo import ZoneInfo
+from flask import request, jsonify
 
 
 def format_dt(dt_str):
@@ -17,19 +19,13 @@ def format_dt(dt_str):
     return dt_str.replace("T", " ") if dt_str else dt_str
 
 
-def get_now(tz_name="America/Sao_Paulo"):
-    """Retorna a data e hora atual formatada em uma string para um fuso horário específico.
-
-    Args:
-        tz_name: O identificador do fuso horário de destino (ex: "America/Sao_Paulo").
+def get_now():
+    """Retorna a data e hora atual formatada em uma string para o fuso horário America/Sao_Paulo.
 
     Returns:
         str: A data e hora atual formatada ("%Y-%m-%d %H:%M").
     """
-    try:
-        tz = ZoneInfo(tz_name)
-    except Exception:
-        tz = ZoneInfo("America/Sao_Paulo")
+    tz = ZoneInfo("America/Sao_Paulo")
     return datetime.datetime.now(tz).strftime("%Y-%m-%d %H:%M")
 
 
@@ -108,6 +104,35 @@ def get_user_by_token(token, conn):
         if gerar_token(u["email"], u["id"]) == token:
             return u
     return None
+
+
+def admin_required(f):
+    """Decorador que exige autenticação de administrador para rotas do Flask.
+
+    Args:
+        f: A função de rota a ser decorada.
+
+    Returns:
+        function: A função decorada que realiza a verificação de token e papel.
+    """
+
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        bearer = request.headers.get("Authorization", "")
+        token = bearer.replace("Bearer ", "").strip()
+
+        from app.database import get_db_connection
+
+        conn = get_db_connection()
+        user = get_user_by_token(token, conn)
+        conn.close()
+
+        if not user or user["role"] != "admin":
+            return jsonify({"error": "Acesso negado. Apenas administradores podem executar esta ação."}), 403
+
+        return f(*args, **kwargs)
+
+    return decorated
 
 
 def sala_to_dict(s, reservas=None, manutencoes=None):

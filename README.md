@@ -4,12 +4,10 @@ Este é o back-end da aplicação **SalaSphere**, desenvolvido em **Python** uti
 
 ## Key Features
 
-- **Autenticação Stateless**: Geração de tokens simulados para controle de acesso.
-- **Gestão de Salas e Reservas**: Lógica de verificação matemática para evitar colisões de horários.
-- **Janelas de Manutenção Dinâmicas**: Relação de manutenções de salas com cálculo de status em tempo real.
-- **Fuso Horário Centralizado**: Toda a lógica de datas e horas da aplicação é baseada no fuso horário `America/Sao_Paulo` (Brasília).
-- **Validação de Data Retroativa**: Bloqueio de reservas e manutenções no passado.
-- **Documentação Swagger / OpenAPI**: Documentação interativa em `/docs` e `/openapi.json`.
+- **Autenticação Stateless** via tokens simulados, com **fuso horário centralizado** (`America/Sao_Paulo`) e bloqueio de datas retroativas em reservas e manutenções.
+- **Gestão de Salas e Reservas** com verificação matemática de colisão de horários, cruzando reservas e manutenções.
+- **Janelas de Manutenção Dinâmicas**, com status da sala calculado em tempo real.
+- **Documentação Swagger / OpenAPI** interativa em `/docs` e `/openapi.json`.
 
 ---
 
@@ -78,7 +76,7 @@ O servidor de desenvolvimento iniciará em `http://127.0.0.1:5000`.
 ```
 sala-api/
 ├── app/
-│   ├── __init__.py      # App factory e registro de blueprints
+│   ├── __init__.py      # App factory e registro de rotas
 │   ├── database.py      # Conexão SQLite, migrations e seeds
 │   ├── routes/
 │   │   ├── __init__.py
@@ -152,6 +150,7 @@ erDiagram
 * `POST /usuarios/login` - Autenticação de usuários.
 * `GET /usuarios` - Listagem geral de usuários.
 * `GET /usuarios/<id>` - Detalhes do usuário.
+* `GET /usuarios/<id>/token` - Consulta do token de acesso do usuário.
 * `PATCH /usuarios/<id>` - Edição de perfil e senhas.
 * `DELETE /usuarios/<id>` - Remoção de conta.
 
@@ -163,7 +162,8 @@ erDiagram
 * `DELETE /salas/<id>` - Exclusão de sala em cascata (Apenas Admin).
 
 ### Reservas e Manutenções
-* `POST /salas/<id_sala>/reservar` - Criação de reserva (valida conflitos e datas passadas).
+* `GET /reservas` - Listagem de reservas, com filtros opcionais `sala_id` e `usuario_id`.
+* `POST /reservas` - Criação de reserva (valida conflitos e datas passadas).
 * `PATCH /reservas/<id_reserva>` - Edição de horários da reserva.
 * `DELETE /reservas/<id_reserva>` - Cancelamento de reserva.
 * `POST /salas/<id_sala>/manutencoes` - Agendamento de manutenção de sala (Apenas Admin).
@@ -185,7 +185,7 @@ WHERE sala_id = ? AND id != ? AND (? < fim AND ? > inicio)
 LIMIT 1;
 ```
 
-Essa lógica é replicada tanto para reservas quanto para manutenções, garantindo que não ocorra agendamento concorrente no mesmo período de fuso horário.
+Essa verificação é cruzada nos dois sentidos — uma nova reserva é validada contra reservas e manutenções existentes na sala, e vice-versa — garantindo que não ocorra agendamento concorrente no mesmo período.
 
 ---
 
@@ -205,9 +205,9 @@ As configurações estão presentes no arquivo [pyproject.toml](pyproject.toml).
 
 ---
 
-## Testes Automatizados
+## Verificação Manual
 
-O back-end possui testes de integração locais para validar regressões de colisões e fuso horário.
+Não há suíte de testes automatizados no projeto. Para um smoke test rápido da API:
 ```bash
 venv/bin/python -c "from app import create_app; client = create_app().test_client(); response = client.get('/salas'); print('Status Code:', response.status_code)"
 ```
